@@ -12,6 +12,7 @@ soong_config_module_type {
         "llvmcov",
         "smmu_proxy",
         "ubwcp_headers",
+        "nx809j_native",
         "neo"
     ],
     properties: [
@@ -19,6 +20,7 @@ soong_config_module_type {
         "enabled",
         "srcs",
         "header_libs",
+        "export_header_lib_headers",
         "host_ldlibs",
         "ldflags",
         "native_coverage",
@@ -115,6 +117,10 @@ qtidisplay_cc_defaults {
         "-android-cloexec-dup",
     ],
     soong_config_variables: {
+        nx809j_native: {
+            cflags: ["-DNX809J_NATIVE_DISPLAY"],
+            header_libs: ["nx809j_qti_display_uapi"],
+        },
         drmpp: {
             cflags: ["-DPP_DRM_ENABLE"],
         },
@@ -284,8 +290,20 @@ qtidisplay_cc_defaults {
     },
 }
 
+// Export the device-matched DRM UAPI only for the NX809J experimental build.
+qtidisplay_cc_defaults {
+    name: "nx809j_native_display_header_defaults",
+    soong_config_variables: {
+        nx809j_native: {
+            header_libs: ["nx809j_qti_display_uapi"],
+            export_header_lib_headers: ["nx809j_qti_display_uapi"],
+        },
+    },
+}
+
 cc_library_headers {
     name: "display_headers",
+    defaults: ["nx809j_native_display_header_defaults"],
     vendor: true,
     export_include_dirs: [
         "libqdutils",
