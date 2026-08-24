@@ -29,6 +29,10 @@
 
 #include "hwc_parcel.h"
 #include <fcntl.h>
+#ifdef NX809J_NATIVE_DISPLAY
+#include <algorithm>
+#include <cstdint>
+#endif
 
 namespace aidl {
 namespace vendor {
@@ -39,6 +43,23 @@ namespace composer3 {
 
 using MetadataType = vendor_qti_hardware_display_common_MetadataType;
 using sdm::HWCParcel;
+
+#ifdef NX809J_NATIVE_DISPLAY
+// The ZTE extension can report period-ns in fps with an empty period field.
+static int32_t Nx809jVsyncPeriod(const sdm::DisplayConfigVariableInfo &attributes) {
+  if (attributes.vsync_period_ns > 0 &&
+      attributes.vsync_period_ns <= 1000000000U) {
+    return static_cast<int32_t>(attributes.vsync_period_ns);
+  }
+  if (attributes.fps >= 1000000U && attributes.fps <= 1000000000U) {
+    return static_cast<int32_t>(attributes.fps);
+  }
+  if (attributes.fps > 0 && attributes.fps <= 1000U) {
+    return static_cast<int32_t>(1000000000U / attributes.fps);
+  }
+  return 0;
+}
+#endif
 
 static uint32_t GetColorComponent(const Color10Bit &data, char color) {
   switch (color) {
@@ -407,7 +428,14 @@ ScopedAStatus AidlComposerClient::getDisplayAttribute(int64_t in_display, int32_
 
   switch (in_attribute) {
     case DisplayAttribute::VSYNC_PERIOD:
+#ifdef NX809J_NATIVE_DISPLAY
+      *aidl_return = Nx809jVsyncPeriod(attributes);
+      if (*aidl_return <= 0) {
+        return TO_BINDER_STATUS(INT32(Error::BadConfig));
+      }
+#else
       *aidl_return = INT32(attributes.vsync_period_ns);
+#endif
       break;
     case DisplayAttribute::WIDTH:
       *aidl_return = INT32(attributes.x_pixels);
@@ -467,7 +495,15 @@ ScopedAStatus AidlComposerClient::getDisplayConfigurations(
     display_configuration.height = variable_config.y_pixels;
     display_configuration.dpi = {static_cast<float>(variable_config.x_dpi),
                                  static_cast<float>(variable_config.y_dpi)};
+#ifdef NX809J_NATIVE_DISPLAY
+    display_configuration.vsyncPeriod = Nx809jVsyncPeriod(variable_config);
+    if (display_configuration.vsyncPeriod <= 0) {
+      ALOGW("Skipping invalid NX809J timing for display config %u", config_id);
+      continue;
+    }
+#else
     display_configuration.vsyncPeriod = variable_config.vsync_period_ns;
+#endif
     display_configuration.configGroup =
         settings_->GetDisplayConfigGroup(in_display, variable_config);
 
@@ -491,14 +527,24 @@ ScopedAStatus AidlComposerClient::getDisplayConfigurations(
 
     if (enable_vrr && variable_config.avr_step > 0) {
       display_configuration.vrrConfig = {
+#ifdef NX809J_NATIVE_DISPLAY
+          display_configuration.vsyncPeriod,
+#else
           static_cast<int32_t>((1000.f / static_cast<float>(variable_config.fps)) * 1000000),
+#endif
           {},
           {}};
       int notify_ept_threshold_value = settings_->GetNotifyEptConfig(in_display);
       if (variable_config.early_ept_timeout > 0 && notify_ept_threshold_value > 0) {
         int notify_ept_heads_up =
+#ifdef NX809J_NATIVE_DISPLAY
+            static_cast<int32_t>(std::min<int64_t>(
+                static_cast<int64_t>(display_configuration.vsyncPeriod) *
+                    notify_ept_threshold_value, INT32_MAX));
+#else
             static_cast<int32_t>((1000.f / static_cast<float>(variable_config.fps)) * 1000000 *
                                  notify_ept_threshold_value);
+#endif
         display_configuration.vrrConfig->notifyExpectedPresentConfig = {
             notify_ept_heads_up, static_cast<int32_t>(variable_config.early_ept_timeout)};
         ALOGI("NotifyEPT config early_ept_timeout= %d ns, notify_ept_heads_up= %d ns",
@@ -509,6 +555,11 @@ ScopedAStatus AidlComposerClient::getDisplayConfigurations(
     out_configs->emplace_back(display_configuration);
   }
 
+#ifdef NX809J_NATIVE_DISPLAY
+  if (out_configs->empty()) {
+    return TO_BINDER_STATUS(INT32(Error::BadConfig));
+  }
+#endif
   return TO_BINDER_STATUS(INT32(Error::None));
 }
 
