@@ -70,7 +70,8 @@ using android::hardware::joinRpcThreadpool;
 // Hash delegation matches LLVM libc++ src/functional.cpp (Apache-2.0 WITH
 // LLVM-exception, https://llvm.org/LICENSE.txt).
 _LIBCPP_BEGIN_NAMESPACE_STD
-size_t __hash_memory(const void* ptr, size_t size) noexcept {
+[[__gnu__::__pure__]] _LIBCPP_EXPORTED_FROM_ABI
+size_t __hash_memory(_LIBCPP_NOESCAPE const void* ptr, size_t size) _NOEXCEPT {
   return __murmur2_or_cityhash<size_t>()(ptr, size);
 }
 _LIBCPP_END_NAMESPACE_STD
