@@ -42,6 +42,7 @@
 #include <android/binder_parcel.h>
 #include <android/binder_stability.h>
 #include <android/binder_status.h>
+#include <functional>
 #endif
 #include <hidl/LegacySupport.h>
 #include <binder/ProcessState.h>
@@ -63,6 +64,17 @@ using android::hardware::configureRpcThreadpool;
 using android::hardware::joinRpcThreadpool;
 
 #ifdef NX809J_NATIVE_DISPLAY
+// Android 17 libc++ headers generate calls to the out-of-line memory hash,
+// but NX809J retains the Android 16 vendor libc++. Supply the same algorithm
+// locally in the executable; do not replace the common vendor C++ runtime.
+// Hash delegation matches LLVM libc++ src/functional.cpp (Apache-2.0 WITH
+// LLVM-exception, https://llvm.org/LICENSE.txt).
+_LIBCPP_BEGIN_NAMESPACE_STD
+size_t __hash_memory(const void* ptr, size_t size) noexcept {
+  return __murmur2_or_cityhash<size_t>()(ptr, size);
+}
+_LIBCPP_END_NAMESPACE_STD
+
 // Wire-compatible implementation of the five transactions exported by the
 // stock Android 16 NX809J IZteDisplay V1 library. The existing vendor VINTF
 // fragment and SELinux service label are retained; no new interface library
