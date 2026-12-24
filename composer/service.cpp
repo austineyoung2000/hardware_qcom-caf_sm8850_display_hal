@@ -36,6 +36,13 @@
 #include <android-base/logging.h>
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
+#ifdef NX809J_NATIVE_DISPLAY
+#include <android/binder_auto_utils.h>
+#include <android/binder_ibinder.h>
+#include <android/binder_parcel.h>
+#include <android/binder_stability.h>
+#include <android/binder_status.h>
+#endif
 #include <hidl/LegacySupport.h>
 #include <binder/ProcessState.h>
 
@@ -54,6 +61,83 @@ using android::ProcessState;
 using android::sp;
 using android::hardware::configureRpcThreadpool;
 using android::hardware::joinRpcThreadpool;
+
+#ifdef NX809J_NATIVE_DISPLAY
+// Wire-compatible implementation of the five transactions exported by the
+// stock Android 16 NX809J IZteDisplay V1 library. The existing vendor VINTF
+// fragment and SELinux service label are retained; no new interface library
+// or compatibility declaration is installed.
+extern "C" int32_t nx809j_ztedisp_dispatch(int32_t transaction, int32_t display, int32_t value);
+
+namespace {
+constexpr char kZteDescriptor[] = "vendor.qti.hardware.display.ztedisp.IZteDisplay";
+constexpr char kZteInstance[] = "vendor.qti.hardware.display.ztedisp.IZteDisplay/default";
+constexpr char kZteHash[] = "6b36f37b086e422936710fe9e1d12be13e953976";
+constexpr transaction_code_t kZteVersionTransaction = 16777215;
+constexpr transaction_code_t kZteHashTransaction = 16777214;
+
+void *ZteOnCreate(void *args) { return args; }
+void ZteOnDestroy(void *) {}
+
+binder_status_t WriteZteStatus(AParcel *out, int32_t result) {
+  ndk::ScopedAStatus status(result == 0
+                               ? ndk::ScopedAStatus::ok()
+                               : ndk::ScopedAStatus::fromServiceSpecificError(result));
+  return AParcel_writeStatusHeader(out, status.get());
+}
+
+binder_status_t ZteOnTransact(AIBinder *, transaction_code_t code, const AParcel *in,
+                              AParcel *out) {
+  if (code == kZteVersionTransaction || code == kZteHashTransaction) {
+    binder_status_t status = WriteZteStatus(out, 0);
+    if (status != STATUS_OK) return status;
+    if (code == kZteVersionTransaction) return AParcel_writeInt32(out, 1);
+    return AParcel_writeString(out, kZteHash, sizeof(kZteHash) - 1);
+  }
+  if (code < 1 || code > 5) return STATUS_UNKNOWN_TRANSACTION;
+
+  int32_t display = 0;
+  int32_t value = 0;
+  binder_status_t status = AParcel_readInt32(in, &display);
+  if (status != STATUS_OK) return status;
+
+  // 1 enablePanelDim(int, bool); 2 updateAodBacklight(int, int);
+  // 3 updateAcl(int, int); 4 gameLimit(int, int); 5 updateDigdim(int, bool).
+  if (code == 1 || code == 5) {
+    bool enable = false;
+    status = AParcel_readBool(in, &enable);
+    value = enable ? 1 : 0;
+  } else {
+    status = AParcel_readInt32(in, &value);
+  }
+  if (status != STATUS_OK) return status;
+
+  return WriteZteStatus(out, nx809j_ztedisp_dispatch(static_cast<int32_t>(code), display, value));
+}
+
+ndk::SpAIBinder RegisterZteDisplay() {
+  static AIBinder_Class *clazz =
+      AIBinder_Class_define(kZteDescriptor, ZteOnCreate, ZteOnDestroy, ZteOnTransact);
+  if (!clazz) {
+    ALOGE("NX809J: could not define ZTE display Binder class");
+    return ndk::SpAIBinder();
+  }
+  ndk::SpAIBinder binder(AIBinder_new(clazz, nullptr));
+  if (!binder.get()) {
+    ALOGE("NX809J: could not create ZTE display Binder");
+    return binder;
+  }
+  AIBinder_markVintfStability(binder.get());
+  binder_status_t status = AServiceManager_addService(binder.get(), kZteInstance);
+  if (status != STATUS_OK) {
+    ALOGE("NX809J: ZTE display registration failed (%d)", status);
+  } else {
+    ALOGI("NX809J: registered stock-compatible ZTE display V1");
+  }
+  return binder;
+}
+}  // namespace
+#endif
 
 int main(int, char **) {
   ALOGI("Creating Display HW Composer HAL");
@@ -137,6 +221,11 @@ int main(int, char **) {
       ALOGI("Successfully registered DisplayAiqe AIDL as a service");
     }
   }
+#endif
+
+#ifdef NX809J_NATIVE_DISPLAY
+  // Keep the Binder reference alive while the composer service runs.
+  ndk::SpAIBinder zteDisplay = RegisterZteDisplay();
 #endif
 
   ps->setThreadPoolMaxThreadCount(4);
